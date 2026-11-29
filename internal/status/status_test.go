@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/CosmicDriftGameStudio/kumiko-satellite/internal/syncer"
@@ -216,7 +217,7 @@ func TestRejectedStateIsWarningWithHintAndCounts(t *testing.T) {
 	snap := syncer.Snapshot{State: syncer.StateRejected, Done: 2, Total: 2, Failed: 2, Rejected: 2}
 	h, _ := testHandler(&fakeSource{snap: &snap})
 	body := do(t, h, "GET", "127.0.0.1:8765", "/", nil, nil).Body.String()
-	for _, want := range []string{`class="pill warn"`, "Some files were rejected by the app", "Replace or fix them in the folder", "2 of 2 files delivered, 2 rejected", "Retry", "<dt>Rejected</dt>"} {
+	for _, want := range []string{`class="pill warn"`, "Some files were rejected by the app", "Replace or fix them in the folder", "2 of 2 files delivered, 2 rejected", `action="/retry"`, "<dt>Rejected</dt>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("rejected page misses %q", want)
 		}
@@ -301,10 +302,7 @@ func TestUpdateButtonAndStart(t *testing.T) {
 	if !strings.Contains(body, "Version 0.3.0 is available") || !strings.Contains(body, "Update now") {
 		t.Fatal("update notice with button expected")
 	}
-	i := strings.Index(body, `action="/update"`)
-	body = body[i:]
-	i = strings.Index(body, `name="token" value="`) + len(`name="token" value="`)
-	form := url.Values{"token": {body[i : i+strings.Index(body[i:], `"`)]}}
+	form := updateForm(t, h, host)
 
 	anon := map[string]string{"Origin": "http://" + host, noCookie: "1"}
 	if c := do(t, h, "POST", host, "/update", anon, form).Code; c != 401 {
@@ -345,5 +343,73 @@ func TestNoUpdateNoButton(t *testing.T) {
 	}
 	if c := do(t, h, "POST", "127.0.0.1:8765", "/update", map[string]string{"Origin": "http://127.0.0.1:8765"}, url.Values{}).Code; c != 404 && c != 405 {
 		t.Errorf("no update route without Start: %d", c)
+	}
+}
+
+func updateForm(t *testing.T, h http.Handler, host string) url.Values {
+	t.Helper()
+	body := do(t, h, "GET", host, "/", nil, nil).Body.String()
+	i := strings.Index(body, `action="/update"`)
+	if i < 0 {
+		t.Fatal("update form expected")
+	}
+	body = body[i:]
+	i = strings.Index(body, `name="token" value="`) + len(`name="token" value="`)
+	return url.Values{"token": {body[i : i+strings.Index(body[i:], `"`)]}}
+}
+
+func TestSecondUpdatePostWhileRunningIsIgnored(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	h := updateHandler(t, &UpdateOptions{
+		Available: func() (string, bool) { return "0.3.0", true },
+		Start:     func() error { close(entered); <-release; return nil },
+	})
+	host := "127.0.0.1:8765"
+	origin := map[string]string{"Origin": "http://" + host}
+	form := updateForm(t, h, host)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		do(t, h, "POST", host, "/update", origin, form)
+	}()
+	<-entered
+
+	if c := do(t, h, "POST", host, "/update", origin, form).Code; c != http.StatusSeeOther {
+		t.Errorf("second POST: got %d want 303", c)
+	}
+	if page := do(t, h, "GET", host, "/", nil, nil).Body.String(); strings.Contains(page, "Update failed") {
+		t.Error("second POST must not show an error")
+	}
+	close(release)
+	<-done
+}
+
+func TestUpdateErrorBannerFollowsOfferedVersion(t *testing.T) {
+	var mu sync.Mutex
+	version, ok := "0.3.0", true
+	h := updateHandler(t, &UpdateOptions{
+		Available: func() (string, bool) { mu.Lock(); defer mu.Unlock(); return version, ok },
+		Start:     func() error { return errors.New("checksum mismatch") },
+	})
+	host := "127.0.0.1:8765"
+	form := updateForm(t, h, host)
+	do(t, h, "POST", host, "/update", map[string]string{"Origin": "http://" + host}, form)
+	page := func() string { return do(t, h, "GET", host, "/", nil, nil).Body.String() }
+	if !strings.Contains(page(), "Update failed:") {
+		t.Fatal("banner expected for the offered version")
+	}
+	mu.Lock()
+	version, ok = "", false
+	mu.Unlock()
+	if strings.Contains(page(), "Update failed:") {
+		t.Error("banner must vanish when no update is offered")
+	}
+	mu.Lock()
+	version, ok = "0.4.0", true
+	mu.Unlock()
+	if strings.Contains(page(), "Update failed:") {
+		t.Error("banner must not carry over to another version")
 	}
 }

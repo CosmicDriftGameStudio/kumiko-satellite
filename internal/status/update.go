@@ -23,21 +23,31 @@ func (s *server) updateView() (version string, canStart bool, link string) {
 	return v, u.Start != nil, u.PageURL
 }
 
-func (s *server) updateError() string {
+// updateErrorFor hides a failure once the offered release changed or vanished,
+// so a stale banner never outlives the update it described.
+func (s *server) updateErrorFor(version string) string {
 	s.updateMu.Lock()
 	defer s.updateMu.Unlock()
+	if s.updateErrVersion != version {
+		return ""
+	}
 	return s.updateErr
 }
 
-func (s *server) setUpdateError(msg string) {
+func (s *server) setUpdateError(msg, version string) {
 	s.updateMu.Lock()
-	s.updateErr = msg
+	s.updateErr, s.updateErrVersion = msg, version
 	s.updateMu.Unlock()
 }
 
 // update answers first, then installs; a failure is kept for the status page
 // and the satellite keeps running.
 func (s *server) update(w http.ResponseWriter, r *http.Request) {
+	if !s.updating.CompareAndSwap(false, true) {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	defer s.updating.Store(false)
 	version, _, _ := s.updateView()
 	render(w, updatingPage, struct {
 		Version string
@@ -46,8 +56,8 @@ func (s *server) update(w http.ResponseWriter, r *http.Request) {
 	if f, ok := w.(http.Flusher); ok {
 		f.Flush()
 	}
-	s.setUpdateError("")
+	s.setUpdateError("", "")
 	if err := s.opt.Update.Start(); err != nil {
-		s.setUpdateError("Update failed: " + err.Error())
+		s.setUpdateError("Update failed: "+err.Error(), version)
 	}
 }
