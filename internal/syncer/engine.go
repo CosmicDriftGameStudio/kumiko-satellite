@@ -65,7 +65,7 @@ type observation struct{ size, mtime int64 }
 type failure struct {
 	message   string
 	next      time.Time
-	permanent bool // the server refused this file; only a manual retry helps
+	permanent bool // the server refused this file; a manual retry or a changed file gives it a new chance
 }
 
 type Engine struct {

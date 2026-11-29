@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/CosmicDriftGameStudio/kumiko-satellite/internal/session"
@@ -107,8 +108,10 @@ type server struct {
 
 	challenges *Nonces
 
-	updateMu  sync.Mutex
-	updateErr string
+	updateMu         sync.Mutex
+	updateErr        string
+	updateErrVersion string // the error only describes this release
+	updating         atomic.Bool
 
 	sessMu   sync.Mutex
 	sessions []string // random IDs of logged-in browsers; memory only
@@ -466,7 +469,9 @@ func (s *server) show(w http.ResponseWriter, r *http.Request) {
 		ShowSettings: s.opt.Settings != nil, ShowQuit: s.opt.Quit != nil, Refresh: 5, Nonce: nonceOf(r),
 	}
 	v.UpdateVersion, v.UpdateCanStart, v.UpdateLink = s.updateView()
-	v.UpdateErr = s.updateError()
+	if v.UpdateVersion != "" {
+		v.UpdateErr = s.updateErrorFor(v.UpdateVersion)
+	}
 	switch snap.State {
 	case syncer.StateSyncing:
 		v.StateClass, v.StateLabel = "active", "Syncing"
