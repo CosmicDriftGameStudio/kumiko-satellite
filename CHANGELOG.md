@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/CosmicDriftGameStudio/kumiko-satellite/compare/v0.3.0...v0.3.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* **review:** stale comment, retry form test, update double-click and stale banner ([#8](https://github.com/CosmicDriftGameStudio/kumiko-satellite/issues/8)[#1](https://github.com/CosmicDriftGameStudio/kumiko-satellite/issues/1), [#8](https://github.com/CosmicDriftGameStudio/kumiko-satellite/issues/8)[#2](https://github.com/CosmicDriftGameStudio/kumiko-satellite/issues/2), [#10](https://github.com/CosmicDriftGameStudio/kumiko-satellite/issues/10)[#2](https://github.com/CosmicDriftGameStudio/kumiko-satellite/issues/2), [#10](https://github.com/CosmicDriftGameStudio/kumiko-satellite/issues/10)[#3](https://github.com/CosmicDriftGameStudio/kumiko-satellite/issues/3)) ([d762cf7](https://github.com/CosmicDriftGameStudio/kumiko-satellite/commit/d762cf7058c9c5e41e6c0b6b65e99acbc3233b87))
+
 ## [0.3.0](https://github.com/CosmicDriftGameStudio/kumiko-satellite/compare/v0.2.1...v0.3.0) (2026-11-26)
 
 
