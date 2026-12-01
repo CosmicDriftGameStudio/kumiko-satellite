@@ -41,15 +41,39 @@ func (s *server) setUpdateError(msg, version string) {
 	s.updateMu.Unlock()
 }
 
+func (s *server) beginUpdate(version string) bool {
+	s.updateMu.Lock()
+	defer s.updateMu.Unlock()
+	if s.updatingVersion != "" {
+		return false
+	}
+	s.updatingVersion = version
+	return true
+}
+
+func (s *server) endUpdate() {
+	s.updateMu.Lock()
+	s.updatingVersion = ""
+	s.updateMu.Unlock()
+}
+
+func (s *server) runningUpdate() string {
+	s.updateMu.Lock()
+	defer s.updateMu.Unlock()
+	return s.updatingVersion
+}
+
 // update answers first, then installs; a failure is kept for the status page
 // and the satellite keeps running.
 func (s *server) update(w http.ResponseWriter, r *http.Request) {
 	version, _, _ := s.updateView()
-	if version == "" || !s.updating.CompareAndSwap(false, true) {
+	// The form carries the version the user was shown; a newer offer since then
+	// must be confirmed on a reloaded page.
+	if version == "" || r.PostFormValue("version") != version || !s.beginUpdate(version) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	defer s.updating.Store(false)
+	defer s.endUpdate()
 	render(w, updatingPage, struct {
 		Version string
 		Refresh int

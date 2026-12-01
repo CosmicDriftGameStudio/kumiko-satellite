@@ -20,13 +20,13 @@ import (
 const keyEnv = "SATELLITE_UPDATE_SIGNING_KEY"
 
 func main() {
-	if err := run(os.Args[1:], os.Getenv(keyEnv)); err != nil {
+	if err := run(os.Args[1:], os.Getenv(keyEnv), update.ReleaseKey()); err != nil {
 		fmt.Fprintln(os.Stderr, "sign-release:", err)
 		os.Exit(1)
 	}
 }
 
-// parseKey accepts the base64 of a 32-byte seed or of the full 64-byte private key.
+// parseKey accepts the base64 of a 32-byte seed.
 func parseKey(b64 string) (ed25519.PrivateKey, error) {
 	if strings.TrimSpace(b64) == "" {
 		return nil, errors.New(keyEnv + " is not set")
@@ -35,22 +35,28 @@ func parseKey(b64 string) (ed25519.PrivateKey, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s is not base64", keyEnv)
 	}
-	switch len(raw) {
-	case ed25519.SeedSize:
-		return ed25519.NewKeyFromSeed(raw), nil
-	case ed25519.PrivateKeySize:
-		return ed25519.PrivateKey(raw), nil
+	if len(raw) != ed25519.SeedSize {
+		return nil, fmt.Errorf("%s has the wrong length", keyEnv)
 	}
-	return nil, fmt.Errorf("%s has the wrong length", keyEnv)
+	return ed25519.NewKeyFromSeed(raw), nil
 }
 
-func run(args []string, keyB64 string) error {
+// run signs only if builtIn (the key compiled into the satellites) is set and
+// is the public half of the signing key; otherwise the installed satellites
+// would reject every update.
+func run(args []string, keyB64 string, builtIn ed25519.PublicKey) error {
 	if len(args) < 2 {
 		return errors.New("usage: sign-release <version> <asset>...")
 	}
 	key, err := parseKey(keyB64)
 	if err != nil {
 		return err
+	}
+	if len(builtIn) != ed25519.PublicKeySize {
+		return errors.New("no update public key is built in (internal/update/pubkey.go); every satellite would reject the signed release")
+	}
+	if !builtIn.Equal(key.Public()) {
+		return fmt.Errorf("%s does not match the public key built into the satellite (internal/update/pubkey.go)", keyEnv)
 	}
 	version := strings.TrimPrefix(args[0], "v")
 	for _, path := range args[1:] {

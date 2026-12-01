@@ -191,10 +191,24 @@ func TestApplyRefusesForeignURL(t *testing.T) {
 	}
 }
 
-func TestCheckFailsWithoutSignatureAsset(t *testing.T) {
+func TestMissingSignatureAssetIsReportedButNotInstallable(t *testing.T) {
 	c, _ := fixtureSigned(t, "v0.3.0", "sha256:"+sum(newBinary), func() (string, bool) { return "", false })
-	if _, ok, err := c.Check(context.Background(), "0.2.1"); err == nil || ok || !strings.Contains(err.Error(), ".sig") {
-		t.Errorf("missing .sig must fail: ok=%v err=%v", ok, err)
+	rel, ok, err := c.Check(context.Background(), "0.2.1")
+	if err != nil || !ok || rel.SignatureURL != "" {
+		t.Fatalf("missing .sig still offers the release: ok=%v err=%v rel=%+v", ok, err, rel)
+	}
+	pub, _ := newKey(t)
+	c.PublicKey = pub
+	exe := filepath.Join(t.TempDir(), "kumiko-satellite")
+	mustWrite(t, exe, "old-binary")
+	if err := c.Apply(context.Background(), rel, exe); err == nil || !strings.Contains(err.Error(), "signature") || read(t, exe) != "old-binary" {
+		t.Errorf("Apply must refuse without a signature: %v", err)
+	}
+}
+
+func TestCompiledPublicKeyDecodes(t *testing.T) {
+	if publicKeyBase64 != "" && decodePublicKey(publicKeyBase64) == nil {
+		t.Fatal("publicKeyBase64 is set but not a base64 ed25519 public key")
 	}
 }
 

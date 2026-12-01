@@ -92,13 +92,15 @@ func AssetName(goos, goarch string) string {
 }
 
 type apiRelease struct {
-	TagName string `json:"tag_name"`
-	HTMLURL string `json:"html_url"`
-	Assets  []struct {
-		Name   string `json:"name"`
-		URL    string `json:"browser_download_url"`
-		Digest string `json:"digest"`
-	} `json:"assets"`
+	TagName string     `json:"tag_name"`
+	HTMLURL string     `json:"html_url"`
+	Assets  []apiAsset `json:"assets"`
+}
+
+type apiAsset struct {
+	Name   string `json:"name"`
+	URL    string `json:"browser_download_url"`
+	Digest string `json:"digest"`
 }
 
 // Check reports the latest release and whether it is newer than current.
@@ -143,11 +145,7 @@ func (c Checker) Check(ctx context.Context, current string) (Release, bool, erro
 	if prefix == "" {
 		prefix = DownloadPrefix
 	}
-	var asset, sig *struct {
-		Name   string `json:"name"`
-		URL    string `json:"browser_download_url"`
-		Digest string `json:"digest"`
-	}
+	var asset, sig *apiAsset
 	for i := range api.Assets {
 		switch api.Assets[i].Name {
 		case want:
@@ -159,10 +157,11 @@ func (c Checker) Check(ctx context.Context, current string) (Release, bool, erro
 	if asset == nil {
 		return Release{}, false, fmt.Errorf("release %s has no asset %s", rel.Version, want)
 	}
-	if sig == nil {
-		return Release{}, false, fmt.Errorf("release %s has no signature %s.sig", rel.Version, want)
+	urls := []string{asset.URL}
+	if sig != nil {
+		urls = append(urls, sig.URL)
 	}
-	for _, a := range []string{asset.URL, sig.URL} {
+	for _, a := range urls {
 		if !strings.HasPrefix(a, prefix) {
 			return Release{}, false, fmt.Errorf("release asset %s has an unexpected download URL", want)
 		}
@@ -171,7 +170,12 @@ func (c Checker) Check(ctx context.Context, current string) (Release, bool, erro
 	if raw, err := hex.DecodeString(hexSum); !ok || err != nil || len(raw) != sha256.Size {
 		return Release{}, false, fmt.Errorf("release asset %s has no sha256 digest", want)
 	}
-	rel.AssetName, rel.AssetURL, rel.SHA256, rel.SignatureURL = want, asset.URL, strings.ToLower(hexSum), sig.URL
+	rel.AssetName, rel.AssetURL, rel.SHA256 = want, asset.URL, strings.ToLower(hexSum)
+	// A missing .sig still reports the release (the headless mode only links
+	// it); Apply refuses without a SignatureURL.
+	if sig != nil {
+		rel.SignatureURL = sig.URL
+	}
 	return rel, true, nil
 }
 
@@ -207,6 +211,9 @@ func newer(a, b version) bool {
 func (c Checker) Apply(ctx context.Context, rel Release, exePath string) error {
 	if rel.AssetURL == "" {
 		return errors.New("this release has no installable file for this platform")
+	}
+	if rel.SignatureURL == "" {
+		return errors.New("this release has no signature for this platform, so it cannot be verified")
 	}
 	key := c.publicKey()
 	if key == nil {

@@ -355,7 +355,9 @@ func updateForm(t *testing.T, h http.Handler, host string) url.Values {
 	}
 	body = body[i:]
 	i = strings.Index(body, `name="token" value="`) + len(`name="token" value="`)
-	return url.Values{"token": {body[i : i+strings.Index(body[i:], `"`)]}}
+	token := body[i : i+strings.Index(body[i:], `"`)]
+	i = strings.Index(body, `name="version" value="`) + len(`name="version" value="`)
+	return url.Values{"token": {token}, "version": {body[i : i+strings.Index(body[i:], `"`)]}}
 }
 
 func TestSecondUpdatePostWhileRunningIsIgnored(t *testing.T) {
@@ -427,6 +429,59 @@ func TestUpdatePostPassesTheOfferedVersionAndIgnoresWhenNoneIsOffered(t *testing
 	if len(started) != 1 || started[0] != "0.3.0" {
 		t.Errorf("Start calls = %v", started)
 	}
+}
+
+func TestUpdatePostWithOutdatedVersionIsNotStarted(t *testing.T) {
+	var mu sync.Mutex
+	version := "0.3.0"
+	starts := 0
+	h := updateHandler(t, &UpdateOptions{
+		Available: func() (string, bool) { mu.Lock(); defer mu.Unlock(); return version, true },
+		Start:     func(string) error { starts++; return nil },
+	})
+	host := "127.0.0.1:8765"
+	form := updateForm(t, h, host)
+	mu.Lock()
+	version = "0.4.0"
+	mu.Unlock()
+	res := do(t, h, "POST", host, "/update", map[string]string{"Origin": "http://" + host}, form)
+	if res.Code != http.StatusSeeOther || res.Header().Get("Location") != "/" || starts != 0 {
+		t.Errorf("code %d location %q starts %d", res.Code, res.Header().Get("Location"), starts)
+	}
+}
+
+func TestUpdatingBannerNamesTheRunningVersion(t *testing.T) {
+	var mu sync.Mutex
+	version, ok := "0.3.0", true
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	h := updateHandler(t, &UpdateOptions{
+		Available: func() (string, bool) { mu.Lock(); defer mu.Unlock(); return version, ok },
+		Start:     func(string) error { close(entered); <-release; return nil },
+	})
+	host := "127.0.0.1:8765"
+	form := updateForm(t, h, host)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		do(t, h, "POST", host, "/update", map[string]string{"Origin": "http://" + host}, form)
+	}()
+	<-entered
+	page := func() string { return do(t, h, "GET", host, "/", nil, nil).Body.String() }
+	mu.Lock()
+	version = "0.4.0"
+	mu.Unlock()
+	if p := page(); !strings.Contains(p, "Updating to 0.3.0") || strings.Contains(p, "0.4.0") {
+		t.Error("banner must name the running version, not the new offer")
+	}
+	mu.Lock()
+	version, ok = "", false
+	mu.Unlock()
+	if !strings.Contains(page(), "Updating to 0.3.0") {
+		t.Error("banner must stay while the install runs without an offer")
+	}
+	close(release)
+	<-done
 }
 
 func TestUpdateErrorBannerFollowsOfferedVersion(t *testing.T) {
