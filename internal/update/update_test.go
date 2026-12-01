@@ -2,7 +2,10 @@ package update
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"net/http"
@@ -21,17 +24,55 @@ func sum(s string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// fixture serves a release API and the asset; digest and download prefix are adjustable.
+const linuxAsset = "kumiko-satellite-linux-amd64"
+
+func newKey(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pub, priv
+}
+
+func signB64(key ed25519.PrivateKey, version, asset, sha string) string {
+	return base64.StdEncoding.EncodeToString(ed25519.Sign(key, SignedMessage(version, asset, sha)))
+}
+
+// fixture serves a release API, the asset and a valid signature for it;
+// the checker trusts the key that signed.
 func fixture(t *testing.T, tag, digest string) (Checker, *httptest.Server) {
+	t.Helper()
+	pub, priv := newKey(t)
+	c, srv := fixtureSigned(t, tag, digest, func() (string, bool) {
+		return signB64(priv, strings.TrimPrefix(tag, "v"), linuxAsset, sum(newBinary)), true
+	})
+	c.PublicKey = pub
+	return c, srv
+}
+
+// fixtureSigned serves whatever signature body sig returns; present=false leaves out the .sig asset.
+func fixtureSigned(t *testing.T, tag, digest string, sig func() (body string, present bool)) (Checker, *httptest.Server) {
 	t.Helper()
 	mux := http.NewServeMux()
 	var srv *httptest.Server
 	mux.HandleFunc("/latest", func(w http.ResponseWriter, r *http.Request) {
+		sigAsset := ""
+		if _, present := sig(); present {
+			sigAsset = fmt.Sprintf(`,{"name":%q,"browser_download_url":%q,"digest":""}`, linuxAsset+".sig", srv.URL+"/dl/"+linuxAsset+".sig")
+		}
 		fmt.Fprintf(w, `{"tag_name":%q,"html_url":"https://example.test/rel","assets":[`+
-			`{"name":"kumiko-satellite-linux-amd64","browser_download_url":%q,"digest":%q}]}`,
-			tag, srv.URL+"/dl/kumiko-satellite-linux-amd64", digest)
+			`{"name":%q,"browser_download_url":%q,"digest":%q}%s]}`,
+			tag, linuxAsset, srv.URL+"/dl/"+linuxAsset, digest, sigAsset)
 	})
-	mux.HandleFunc("/dl/", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(newBinary)) })
+	mux.HandleFunc("/dl/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".sig") {
+			body, _ := sig()
+			_, _ = w.Write([]byte(body))
+			return
+		}
+		_, _ = w.Write([]byte(newBinary))
+	})
 	srv = httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return Checker{BaseURL: srv.URL + "/latest", DownloadPrefix: srv.URL + "/dl/", GOOS: "linux", GOARCH: "amd64"}, srv
@@ -143,9 +184,79 @@ func TestApplyWrongDigestKeepsOldFile(t *testing.T) {
 func TestApplyRefusesForeignURL(t *testing.T) {
 	exe := filepath.Join(t.TempDir(), "kumiko-satellite")
 	mustWrite(t, exe, "old-binary")
-	err := Checker{}.Apply(context.Background(), Release{AssetURL: "https://evil.example/x", SHA256: sum("x")}, exe)
-	if err == nil || read(t, exe) != "old-binary" {
+	pub, _ := newKey(t)
+	err := Checker{PublicKey: pub}.Apply(context.Background(), Release{AssetURL: "https://evil.example/x", SignatureURL: "https://evil.example/x.sig", SHA256: sum("x")}, exe)
+	if err == nil || !strings.Contains(err.Error(), "unexpected download URL") || read(t, exe) != "old-binary" {
 		t.Errorf("err=%v", err)
+	}
+}
+
+func TestCheckFailsWithoutSignatureAsset(t *testing.T) {
+	c, _ := fixtureSigned(t, "v0.3.0", "sha256:"+sum(newBinary), func() (string, bool) { return "", false })
+	if _, ok, err := c.Check(context.Background(), "0.2.1"); err == nil || ok || !strings.Contains(err.Error(), ".sig") {
+		t.Errorf("missing .sig must fail: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestApplyRejectsBadSignatures(t *testing.T) {
+	_, otherKey := newKey(t)
+	_, ownKey := newKey(t)
+	for name, tc := range map[string]struct {
+		sig  func(own ed25519.PrivateKey) string
+		want string
+	}{
+		"foreign key":   {func(own ed25519.PrivateKey) string { return signB64(otherKey, "0.3.0", linuxAsset, sum(newBinary)) }, "does not match"},
+		"other version": {func(own ed25519.PrivateKey) string { return signB64(own, "0.2.9", linuxAsset, sum(newBinary)) }, "does not match"},
+		"other asset": {func(own ed25519.PrivateKey) string {
+			return signB64(own, "0.3.0", "kumiko-satellite-linux-arm64", sum(newBinary))
+		}, "does not match"},
+		"other file":      {func(own ed25519.PrivateKey) string { return signB64(own, "0.3.0", linuxAsset, sum("something else")) }, "does not match"},
+		"not base64":      {func(own ed25519.PrivateKey) string { return "!!!" }, "malformed"},
+		"too short":       {func(own ed25519.PrivateKey) string { return base64.StdEncoding.EncodeToString([]byte("short")) }, "malformed"},
+		"empty signature": {func(own ed25519.PrivateKey) string { return "" }, "malformed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, _ := fixtureSigned(t, "v0.3.0", "sha256:"+sum(newBinary), func() (string, bool) { return tc.sig(ownKey), true })
+			c.PublicKey = ownKey.Public().(ed25519.PublicKey)
+			rel, ok, err := c.Check(context.Background(), "0.2.1")
+			if err != nil || !ok {
+				t.Fatal(err)
+			}
+			exe := filepath.Join(t.TempDir(), "kumiko-satellite")
+			mustWrite(t, exe, "old-binary")
+			err = c.Apply(context.Background(), rel, exe)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("want %q error, got %v", tc.want, err)
+			}
+			if read(t, exe) != "old-binary" {
+				t.Error("exe must be untouched")
+			}
+			for _, p := range []string{exe + ".new", exe + ".old"} {
+				if _, err := os.Stat(p); !os.IsNotExist(err) {
+					t.Errorf("%s must not exist", p)
+				}
+			}
+		})
+	}
+}
+
+func TestApplyWithoutPublicKeyFailsClosed(t *testing.T) {
+	c, _ := fixture(t, "v0.3.0", "sha256:"+sum(newBinary))
+	rel, ok, err := c.Check(context.Background(), "0.2.1")
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
+	c.PublicKey = nil
+	saved := releaseKey
+	releaseKey = nil
+	t.Cleanup(func() { releaseKey = saved })
+	exe := filepath.Join(t.TempDir(), "kumiko-satellite")
+	mustWrite(t, exe, "old-binary")
+	if err := c.Apply(context.Background(), rel, exe); err == nil || !strings.Contains(err.Error(), "signing key") {
+		t.Fatalf("want signing key error, got %v", err)
+	}
+	if read(t, exe) != "old-binary" {
+		t.Error("exe must be untouched")
 	}
 }
 

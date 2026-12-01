@@ -3,11 +3,12 @@ package status
 import "net/http"
 
 // UpdateOptions wire the self-update. Available reports a newer version. Start
-// downloads and installs it and arranges the restart; it blocks until done and
-// returns the error the page shows. Without Start (macOS) the page links to PageURL.
+// downloads and installs exactly that version and arranges the restart; it
+// blocks until done and returns the error the page shows. Without Start (macOS)
+// the page links to PageURL.
 type UpdateOptions struct {
 	Available func() (version string, ok bool)
-	Start     func() error
+	Start     func(version string) error
 	PageURL   string
 }
 
@@ -43,12 +44,12 @@ func (s *server) setUpdateError(msg, version string) {
 // update answers first, then installs; a failure is kept for the status page
 // and the satellite keeps running.
 func (s *server) update(w http.ResponseWriter, r *http.Request) {
-	if !s.updating.CompareAndSwap(false, true) {
+	version, _, _ := s.updateView()
+	if version == "" || !s.updating.CompareAndSwap(false, true) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
 	defer s.updating.Store(false)
-	version, _, _ := s.updateView()
 	render(w, updatingPage, struct {
 		Version string
 		Refresh int
@@ -57,7 +58,7 @@ func (s *server) update(w http.ResponseWriter, r *http.Request) {
 		f.Flush()
 	}
 	s.setUpdateError("", "")
-	if err := s.opt.Update.Start(); err != nil {
+	if err := s.opt.Update.Start(version); err != nil {
 		s.setUpdateError("Update failed: "+err.Error(), version)
 	}
 }

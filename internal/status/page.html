@@ -7,11 +7,12 @@
   <section class="card">
     <div data-live="status">
     {{if .UpdateVersion}}<div class="banner">
-      <span>Version {{.UpdateVersion}} is available.</span>
+      {{if .Updating}}<span>Updating to {{.UpdateVersion}} &hellip; The satellite restarts in a few seconds.</span>
+      {{else}}<span>Version {{.UpdateVersion}} is available.</span>
       {{if .UpdateCanStart}}<form method="post" action="/update">
         <input type="hidden" name="token" value="{{.Token}}">
         <button type="submit">Update now</button>
-      </form>{{else if .UpdateLink}}<a href="{{.UpdateLink}}" target="_blank" rel="noopener">Open the release page</a>{{end}}
+      </form>{{else if .UpdateLink}}<a href="{{.UpdateLink}}" target="_blank" rel="noopener">Open the release page</a>{{end}}{{end}}
     </div>{{end}}
     {{if .UpdateErr}}<p class="banner bad">{{.UpdateErr}}</p>{{end}}
     <span class="pill {{.StateClass}}"><span aria-hidden="true">●</span> {{.StateLabel}}</span>

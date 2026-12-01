@@ -437,7 +437,7 @@ type view struct {
 	ShowCounters                           bool
 	ShowRepair, ShowSettings, ShowQuit     bool
 	UpdateVersion, UpdateLink, UpdateErr   string
-	UpdateCanStart                         bool
+	UpdateCanStart, Updating               bool
 	Subtitle, Nonce                        string
 	Refresh                                int
 }
@@ -469,6 +469,7 @@ func (s *server) show(w http.ResponseWriter, r *http.Request) {
 		ShowSettings: s.opt.Settings != nil, ShowQuit: s.opt.Quit != nil, Refresh: 5, Nonce: nonceOf(r),
 	}
 	v.UpdateVersion, v.UpdateCanStart, v.UpdateLink = s.updateView()
+	v.Updating = s.updating.Load()
 	if v.UpdateVersion != "" {
 		v.UpdateErr = s.updateErrorFor(v.UpdateVersion)
 	}

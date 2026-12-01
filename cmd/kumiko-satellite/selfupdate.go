@@ -78,14 +78,16 @@ func (u *updater) available() (string, bool) {
 	return u.rel.Version, u.has
 }
 
-func (u *updater) start() error {
+// start installs the release the user was shown; a newer check result in
+// between must not swap in a version nobody confirmed.
+func (u *updater) start(version string) error {
 	if !u.running.CompareAndSwap(false, true) {
 		return errors.New("update already running")
 	}
 	u.mu.Lock()
 	rel, has := u.rel, u.has
 	u.mu.Unlock()
-	if !has {
+	if !has || rel.Version != version {
 		u.running.Store(false)
 		return errors.New("no update available")
 	}

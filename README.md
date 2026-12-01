@@ -62,8 +62,10 @@ If WebView2 is missing or the window cannot open, the default browser opens the 
 
 The satellite checks the GitHub releases at start and every 6 hours. When a newer version exists,
 the status page shows "Version X is available". "Update now" downloads the file for your platform
-from the release, checks its SHA-256 against the checksum GitHub publishes for it, replaces the
-program and restarts it. If the download or the check fails, the old version keeps running and the
+from the release, checks its SHA-256 against the checksum GitHub publishes for it and an ed25519
+signature (`<file>.sig`, made in CI over version, file name and SHA-256) against the public key built
+into the program, replaces the program and restarts it. Versions before the signature check only
+verify the SHA-256. If the download or a check fails, the old version keeps running and the
 page shows the error. "Update now" exists only in window mode on Windows and Linux. On macOS and
 with `run` (headless, e.g. as a service) the page links to the release page instead; install the
 new version by hand. The Windows program is not signed yet, so the operating system may warn about
@@ -74,6 +76,10 @@ keeps running), put the new file in the same place under the same name and start
 folder are kept, no new code is needed. Versions before 0.3.0 have no "Quit satellite": end
 `kumiko-satellite` in Task Manager (Windows) or Activity Monitor (Mac) instead. If the old one is
 still running, starting the new file only brings up the old window.
+
+Release signing (maintainers): generate an ed25519 key pair once, store the private key (base64 seed)
+as the repository secret `SATELLITE_UPDATE_SIGNING_KEY` and put the base64 public key into
+`internal/update/pubkey.go`. Without the secret `release-assets` fails and uploads no files.
 
 Your own code-signing certificate: sign the Windows exe with your usual tool (for example
 `signtool sign`) or build from source. Update such a copy by hand, because "Update now" installs

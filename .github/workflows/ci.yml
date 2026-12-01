@@ -88,6 +88,12 @@ jobs:
         with:
           go-version-file: go.mod
       - run: scripts/build-all.sh dist "${TAG}"
+      # The installed satellites only accept a file with a matching .sig; without the key
+      # no release is published, rather than one nobody can update to.
+      - name: Sign windows and linux binaries
+        env:
+          SATELLITE_UPDATE_SIGNING_KEY: ${{ secrets.SATELLITE_UPDATE_SIGNING_KEY }}
+        run: go run ./cmd/sign-release "${TAG}" dist/*
       - name: Upload windows and linux binaries
         env:
           GH_TOKEN: ${{ github.token }}
