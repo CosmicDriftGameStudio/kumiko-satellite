@@ -67,6 +67,16 @@ jobs:
       release_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
+      # Without the key release-assets cannot sign, and the tag and release created below would
+      # already be public without Windows/Linux files; so no release is created at all.
+      - name: Require the update signing key
+        env:
+          SATELLITE_UPDATE_SIGNING_KEY: ${{ secrets.SATELLITE_UPDATE_SIGNING_KEY }}
+        run: |
+          if [ -z "${SATELLITE_UPDATE_SIGNING_KEY}" ]; then
+            echo "::error::Secret SATELLITE_UPDATE_SIGNING_KEY is not set; add it before releasing."
+            exit 1
+          fi
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         id: release
         with:
@@ -88,6 +98,13 @@ jobs:
         with:
           go-version-file: go.mod
       - run: scripts/build-all.sh dist "${TAG}"
+      # The installed satellites only accept a file with a matching .sig; the release-please job
+      # already refuses to run without the key, and sign-release fails on a key that does not
+      # match the one built into the satellites.
+      - name: Sign windows and linux binaries
+        env:
+          SATELLITE_UPDATE_SIGNING_KEY: ${{ secrets.SATELLITE_UPDATE_SIGNING_KEY }}
+        run: go run ./cmd/sign-release "${TAG}" dist/*
       - name: Upload windows and linux binaries
         env:
           GH_TOKEN: ${{ github.token }}

@@ -3,11 +3,12 @@ package status
 import "net/http"
 
 // UpdateOptions wire the self-update. Available reports a newer version. Start
-// downloads and installs it and arranges the restart; it blocks until done and
-// returns the error the page shows. Without Start (macOS) the page links to PageURL.
+// downloads and installs exactly that version and arranges the restart; it
+// blocks until done and returns the error the page shows. Without Start (macOS)
+// the page links to PageURL.
 type UpdateOptions struct {
 	Available func() (version string, ok bool)
-	Start     func() error
+	Start     func(version string) error
 	PageURL   string
 }
 
@@ -40,15 +41,39 @@ func (s *server) setUpdateError(msg, version string) {
 	s.updateMu.Unlock()
 }
 
+func (s *server) beginUpdate(version string) bool {
+	s.updateMu.Lock()
+	defer s.updateMu.Unlock()
+	if s.updatingVersion != "" {
+		return false
+	}
+	s.updatingVersion = version
+	return true
+}
+
+func (s *server) endUpdate() {
+	s.updateMu.Lock()
+	s.updatingVersion = ""
+	s.updateMu.Unlock()
+}
+
+func (s *server) runningUpdate() string {
+	s.updateMu.Lock()
+	defer s.updateMu.Unlock()
+	return s.updatingVersion
+}
+
 // update answers first, then installs; a failure is kept for the status page
 // and the satellite keeps running.
 func (s *server) update(w http.ResponseWriter, r *http.Request) {
-	if !s.updating.CompareAndSwap(false, true) {
+	version, _, _ := s.updateView()
+	// The form carries the version the user was shown; a newer offer since then
+	// must be confirmed on a reloaded page.
+	if version == "" || r.PostFormValue("version") != version || !s.beginUpdate(version) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	defer s.updating.Store(false)
-	version, _, _ := s.updateView()
+	defer s.endUpdate()
 	render(w, updatingPage, struct {
 		Version string
 		Refresh int
@@ -57,7 +82,7 @@ func (s *server) update(w http.ResponseWriter, r *http.Request) {
 		f.Flush()
 	}
 	s.setUpdateError("", "")
-	if err := s.opt.Update.Start(); err != nil {
+	if err := s.opt.Update.Start(version); err != nil {
 		s.setUpdateError("Update failed: "+err.Error(), version)
 	}
 }

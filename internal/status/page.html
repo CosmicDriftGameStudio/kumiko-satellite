@@ -6,10 +6,13 @@
 
   <section class="card">
     <div data-live="status">
-    {{if .UpdateVersion}}<div class="banner">
+    {{if .UpdatingVersion}}<div class="banner">
+      <span>Updating to {{.UpdatingVersion}} &hellip; The satellite restarts in a few seconds.</span>
+    </div>{{else if .UpdateVersion}}<div class="banner">
       <span>Version {{.UpdateVersion}} is available.</span>
       {{if .UpdateCanStart}}<form method="post" action="/update">
         <input type="hidden" name="token" value="{{.Token}}">
+        <input type="hidden" name="version" value="{{.UpdateVersion}}">
         <button type="submit">Update now</button>
       </form>{{else if .UpdateLink}}<a href="{{.UpdateLink}}" target="_blank" rel="noopener">Open the release page</a>{{end}}
     </div>{{end}}
