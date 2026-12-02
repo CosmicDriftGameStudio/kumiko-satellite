@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.2](https://github.com/CosmicDriftGameStudio/kumiko-satellite/compare/v0.3.1...v0.3.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* quality round 2026-12-01 ([#16](https://github.com/CosmicDriftGameStudio/kumiko-satellite/issues/16)) ([a39ce15](https://github.com/CosmicDriftGameStudio/kumiko-satellite/commit/a39ce15c5f442a288b8b6b0368e5933e0890182e))
+
 ## [0.3.1](https://github.com/CosmicDriftGameStudio/kumiko-satellite/compare/v0.3.0...v0.3.1) (2026-11-29)
 
 
