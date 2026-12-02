@@ -8,7 +8,7 @@ import (
 // publicKeyBase64 is the base64 ed25519 public key whose private half signs
 // the release assets (secret SATELLITE_UPDATE_SIGNING_KEY in CI). While it is
 // empty no update can be installed and sign-release refuses to sign.
-const publicKeyBase64 = ""
+const publicKeyBase64 = "tOXq8eS1oJoE4kLBTm+cS4NGJ0WJvM/s9dbc5WhW29Y="
 
 // A var so a test can run the unconfigured case whatever key is compiled in.
 var releaseKey = decodePublicKey(publicKeyBase64)
