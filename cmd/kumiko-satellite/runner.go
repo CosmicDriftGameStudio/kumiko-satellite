@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"log"
+	"net/url"
 	"sync"
 
 	"github.com/CosmicDriftGameStudio/kumiko-satellite/internal/api"
@@ -28,20 +30,38 @@ type runner struct {
 
 // start (re)starts the sync with cfg after saving it.
 func (r *runner) start(cfg config.Config) error {
+	_, err := r.startWith(cfg, false)
+	return err
+}
+
+// startIfIdle is start for the background retry: it leaves a sync alone that
+// the user started, and a config the user changed (re-pairing, other folder),
+// in the meantime. started is false in those cases.
+func (r *runner) startIfIdle(cfg config.Config) (started bool, err error) {
+	return r.startWith(cfg, true)
+}
+
+func (r *runner) startWith(cfg config.Config, onlyIfIdle bool) (bool, error) {
 	if err := filter.CheckFolder(cfg.Folder); err != nil {
-		return err
+		return false, err
 	}
 	client, err := api.New(cfg.URL, cfg.Token)
 	if err != nil {
-		return err
+		return false, err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if onlyIfIdle && (r.engine != nil || r.cfg != cfg) {
+		return false, nil
+	}
 	r.stopLocked()
 	if err := config.Save(r.configPath, cfg); err != nil {
-		return err
+		return false, err
 	}
 	engine := syncer.New(cfg.Folder, r.statePath, client)
+	// Asynchronous: the heartbeat goroutine calls this while a restart may hold
+	// r.mu and wait for that very goroutine.
+	client.SetOnMoved(func(newURL string) { go r.moved(engine, newURL) })
 	ctx, cancel := context.WithCancel(r.parent)
 	done := make(chan struct{})
 	r.cfg, r.engine, r.cancel, r.done = cfg, engine, cancel, done
@@ -50,7 +70,37 @@ func (r *runner) start(cfg config.Config) error {
 	go func() { defer wg.Done(); engine.RunHeartbeat(ctx, client, version, heartbeatEvery) }()
 	go func() { defer wg.Done(); engine.Run(ctx, scanEvery) }()
 	go func() { wg.Wait(); close(done) }()
-	return nil
+	return true, nil
+}
+
+// moved stores the address the app announced. The client already switched, so
+// the engine keeps running; a stale engine (replaced meanwhile) is ignored.
+func (r *runner) moved(engine *syncer.Engine, newURL string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.engine != engine {
+		return
+	}
+	if cfg, err := recordMove(r.configPath, r.cfg, newURL, engine); err == nil {
+		r.cfg = cfg
+	}
+}
+
+// recordMove saves the new app address and reports it in the event log and log.
+func recordMove(configPath string, cfg config.Config, newURL string, engine *syncer.Engine) (config.Config, error) {
+	cfg.URL = newURL
+	if err := config.Save(configPath, cfg); err != nil {
+		engine.NoteInfo("App moved, address could not be saved: " + err.Error())
+		log.Printf("app moved, address could not be saved: %v", err)
+		return cfg, err
+	}
+	host := newURL
+	if u, err := url.Parse(newURL); err == nil && u.Host != "" {
+		host = u.Host
+	}
+	engine.NoteInfo("App moved to " + host)
+	log.Printf("App moved to %s", host)
+	return cfg, nil
 }
 
 func (r *runner) stopLocked() {

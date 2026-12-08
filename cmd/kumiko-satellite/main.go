@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -167,6 +168,14 @@ func run(parent context.Context, args []string) error {
 		return err
 	}
 	engine := syncer.New(root, statePath, client)
+	var cfgMu sync.Mutex
+	client.SetOnMoved(func(newURL string) {
+		cfgMu.Lock()
+		defer cfgMu.Unlock()
+		if saved, err := recordMove(cfgPath, cfg, newURL, engine); err == nil {
+			cfg = saved
+		}
+	})
 
 	sessionPath, err := session.Path()
 	if err != nil {
@@ -179,7 +188,7 @@ func run(parent context.Context, args []string) error {
 	defer ln.Close()
 	defer session.Remove(sessionPath)
 	handler, err := status.NewHandler(status.Options{
-		Version: version, Source: func() status.Source { return engine }, AppURL: func() string { return cfg.URL },
+		Version: version, Source: func() status.Source { return engine }, AppURL: func() string { cfgMu.Lock(); defer cfgMu.Unlock(); return cfg.URL },
 		Secret: info.Secret, Port: info.Port, LoginDir: filepath.Dir(sessionPath), Quit: quit,
 		Update: startUpdates(ctx, quit, false),
 	})

@@ -135,6 +135,15 @@ func (w *Wizard) SubmitFolder(folder string, noAutostart bool) bool {
 	return true
 }
 
+// Leave ends step 2 when the sync started without the user pressing "Done".
+func (w *Wizard) Leave() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.st.Phase == PhaseFolder {
+		w.st = State{Phase: PhaseIdle}
+	}
+}
+
 func (w *Wizard) stopLocked() {
 	w.gen++
 	if w.cancel != nil {
