@@ -275,15 +275,19 @@ func (c *Client) Heartbeat(ctx context.Context, version string, sync *SyncInfo) 
 	if newApp, ok := c.movedTo(resp); ok {
 		resp.Body.Close()
 		newBase, _ := Endpoint(newApp)
-		c.mu.Lock()
-		c.base = newBase
-		fn := c.onMoved
-		c.mu.Unlock()
-		if fn != nil {
-			fn(newApp)
-		}
+		// Adopt the address only once the new host confirmed it: a target that
+		// is unreachable from this network must not be saved for good.
 		if resp, err = c.postHeartbeat(ctx, newBase, payload); err != nil {
 			return HeartbeatReply{}, err
+		}
+		if resp.StatusCode == http.StatusOK {
+			c.mu.Lock()
+			c.base = newBase
+			fn := c.onMoved
+			c.mu.Unlock()
+			if fn != nil {
+				fn(newApp)
+			}
 		}
 	}
 	defer resp.Body.Close()

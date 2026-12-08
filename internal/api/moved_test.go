@@ -131,3 +131,48 @@ func TestHeartbeatRedirectRefusals(t *testing.T) {
 		})
 	}
 }
+
+func TestHeartbeatMoveNeedsConfirmationFromNewHost(t *testing.T) {
+	cases := map[string]func(b *httptest.Server){
+		"500":    func(*httptest.Server) {},
+		"closed": func(b *httptest.Server) { b.Close() },
+	}
+	for name, prepare := range cases {
+		t.Run(name, func(t *testing.T) {
+			b := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusInternalServerError)
+			}))
+			defer b.Close()
+			var uploadsAtA atomic.Int32
+			a := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/connectors/v1/files" {
+					uploadsAtA.Add(1)
+					w.WriteHeader(http.StatusCreated)
+					return
+				}
+				http.Redirect(w, r, b.URL+r.URL.Path, http.StatusPermanentRedirect)
+			}))
+			defer a.Close()
+			c, err := New(a.URL, "ksat_t")
+			if err != nil {
+				t.Fatal(err)
+			}
+			called := false
+			c.SetOnMoved(func(string) { called = true })
+			prepare(b)
+			_, err = c.Heartbeat(context.Background(), "1", nil)
+			if err == nil {
+				t.Fatal("want an error")
+			}
+			if e, ok := err.(*Error); name == "500" && (!ok || e.Status != http.StatusInternalServerError) {
+				t.Fatalf("want the 500 of the new host, got %v", err)
+			}
+			if called {
+				t.Fatal("callback ran without confirmation")
+			}
+			if err := upload(t, c); err != nil || uploadsAtA.Load() != 1 {
+				t.Fatalf("upload must still go to A: err=%v uploadsAtA=%d", err, uploadsAtA.Load())
+			}
+		})
+	}
+}
