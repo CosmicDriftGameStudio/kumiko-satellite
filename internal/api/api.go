@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 )
@@ -102,9 +103,26 @@ func ErrorFromResponse(resp *http.Response) *Error {
 
 // Client talks to an app with a device token.
 type Client struct {
-	base  string
 	token string
 	http  *http.Client
+
+	mu      sync.Mutex
+	base    string
+	onMoved func(newAppURL string)
+}
+
+func (c *Client) currentBase() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.base
+}
+
+// SetOnMoved registers the callback that learns the new app URL after the app
+// announced a move by redirect.
+func (c *Client) SetOnMoved(fn func(newAppURL string)) {
+	c.mu.Lock()
+	c.onMoved = fn
+	c.mu.Unlock()
 }
 
 func New(appURL, token string) (*Client, error) {
@@ -113,7 +131,13 @@ func New(appURL, token string) (*Client, error) {
 		return nil, err
 	}
 	// No overall timeout cap below 15 minutes: a 50 MiB file may travel a slow line.
-	return &Client{base: base, token: token, http: &http.Client{Timeout: 15 * time.Minute}}, nil
+	// Redirects are never followed: the token must not travel to another host
+	// unchecked. A move is only adopted through the vetted heartbeat redirect.
+	hc := &http.Client{
+		Timeout:       15 * time.Minute,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return &Client{base: base, token: token, http: hc}, nil
 }
 
 type Upload struct {
@@ -126,7 +150,7 @@ type Upload struct {
 }
 
 func (c *Client) Upload(ctx context.Context, u Upload) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/v1/files", u.Body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.currentBase()+"/v1/files", u.Body)
 	if err != nil {
 		return err
 	}
@@ -193,6 +217,42 @@ func cleanDeviceName(s string) string {
 	return s
 }
 
+func (c *Client) postHeartbeat(ctx context.Context, base string, payload []byte) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/heartbeat", strings.NewReader(string(payload)))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Content-Type", "application/json")
+	return c.http.Do(req)
+}
+
+// movedTo extracts the new app URL from a permanent redirect of the heartbeat.
+// Only a Location that is the heartbeat route of another valid endpoint counts;
+// anything else stays an ordinary error.
+func (c *Client) movedTo(resp *http.Response) (string, bool) {
+	if resp.StatusCode != http.StatusMovedPermanently && resp.StatusCode != http.StatusPermanentRedirect {
+		return "", false
+	}
+	loc, err := resp.Request.URL.Parse(resp.Header.Get("Location"))
+	if err != nil || loc.RawQuery != "" || loc.Fragment != "" || loc.User != nil {
+		return "", false
+	}
+	const route = mountPath + "/v1/heartbeat"
+	if !strings.HasSuffix(loc.Path, route) {
+		return "", false
+	}
+	app := *loc
+	app.Path = strings.TrimSuffix(loc.Path, route)
+	app.RawPath = ""
+	newApp := strings.TrimRight(app.String(), "/")
+	newBase, err := Endpoint(newApp)
+	if err != nil || newBase == c.currentBase() {
+		return "", false
+	}
+	return newApp, true
+}
+
 // Heartbeat reports version and sync state.
 func (c *Client) Heartbeat(ctx context.Context, version string, sync *SyncInfo) (HeartbeatReply, error) {
 	if version == "" {
@@ -208,15 +268,23 @@ func (c *Client) Heartbeat(ctx context.Context, version string, sync *SyncInfo) 
 	if err != nil {
 		return HeartbeatReply{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/v1/heartbeat", strings.NewReader(string(payload)))
+	resp, err := c.postHeartbeat(ctx, c.currentBase(), payload)
 	if err != nil {
 		return HeartbeatReply{}, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return HeartbeatReply{}, err
+	if newApp, ok := c.movedTo(resp); ok {
+		resp.Body.Close()
+		newBase, _ := Endpoint(newApp)
+		c.mu.Lock()
+		c.base = newBase
+		fn := c.onMoved
+		c.mu.Unlock()
+		if fn != nil {
+			fn(newApp)
+		}
+		if resp, err = c.postHeartbeat(ctx, newBase, payload); err != nil {
+			return HeartbeatReply{}, err
+		}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

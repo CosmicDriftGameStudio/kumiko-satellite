@@ -19,6 +19,7 @@ const (
 	defaultStatusAddr = "127.0.0.1:8765"
 	maxLogBytes       = 1 << 20
 	shutdownGrace     = 3 * time.Second
+	folderRetryEvery  = 30 * time.Second
 )
 
 // setupLog mirrors log output into a file next to state.json: the Windows exe
@@ -47,6 +48,36 @@ func shutdown(srv *http.Server) {
 	defer cancel()
 	if srv.Shutdown(ctx) != nil {
 		srv.Close()
+	}
+}
+
+// retrySavedFolder tries the saved folder again until it works, the context
+// ends or the user's own choice is already syncing. A network drive may only
+// show up minutes after the login.
+func retrySavedFolder(ctx context.Context, r *runner, wiz *setup.Wizard, cfg config.Config, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	var lastLog time.Time
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		started, err := r.startIfIdle(cfg)
+		switch {
+		case err != nil:
+			if time.Since(lastLog) >= time.Minute {
+				log.Printf("saved folder still unusable: %v", err)
+				lastLog = time.Now()
+			}
+			continue
+		case !started:
+			return // the user took over in the meantime
+		}
+		log.Printf("saved folder usable again, sync started")
+		wiz.Leave()
+		return
 	}
 }
 
@@ -92,7 +123,9 @@ func gui(parent context.Context) error {
 		if err := r.start(cfg); err != nil {
 			log.Printf("saved folder unusable: %v", err)
 			r.adopt(cfg)
-			wiz.OpenFolder(cfg.URL, "")
+			wiz.OpenFolder(cfg.URL, cfg.Folder)
+			wiz.FolderError(setup.FolderMessage(err))
+			go retrySavedFolder(ctx, r, wiz, cfg, folderRetryEvery)
 		}
 	}
 

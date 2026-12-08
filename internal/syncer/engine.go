@@ -184,6 +184,13 @@ func (e *Engine) Retry() {
 	}
 }
 
+// NoteInfo adds a plain line to the event log.
+func (e *Engine) NoteInfo(msg string) {
+	e.mu.Lock()
+	e.logLocked(msg, false)
+	e.mu.Unlock()
+}
+
 // NoteRevoked blocks uploads after the server rejected the token.
 func (e *Engine) NoteRevoked() {
 	e.mu.Lock()
