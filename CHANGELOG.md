@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.3](https://github.com/CosmicDriftGameStudio/kumiko-satellite/compare/v0.3.2...v0.3.3) (2026-12-08)
+
+
+### Bug Fixes
+
+* retry an unusable saved folder and adopt a permanent app move ([#18](https://github.com/CosmicDriftGameStudio/kumiko-satellite/issues/18)) ([03d9ce6](https://github.com/CosmicDriftGameStudio/kumiko-satellite/commit/03d9ce668a7b28610c6c4660eea58153f79e3ab2))
+
 ## [0.3.2](https://github.com/CosmicDriftGameStudio/kumiko-satellite/compare/v0.3.1...v0.3.2) (2026-12-02)
 
 
