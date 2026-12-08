@@ -4,12 +4,28 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
 	"github.com/CosmicDriftGameStudio/kumiko-satellite/internal/config"
 	"github.com/CosmicDriftGameStudio/kumiko-satellite/internal/setup"
 )
+
+// syncFolderBase is a temp dir the folder filter accepts: on Windows t.TempDir
+// lies inside AppData, which the satellite refuses to watch.
+func syncFolderBase(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		return t.TempDir()
+	}
+	dir, err := os.MkdirTemp(os.Getenv("USERPROFILE"), "ksat-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
 
 func newRetryFixture(t *testing.T) (*runner, *setup.Wizard, config.Config, context.Context) {
 	t.Helper()
@@ -18,7 +34,7 @@ func newRetryFixture(t *testing.T) (*runner, *setup.Wizard, config.Config, conte
 	dir := t.TempDir()
 	r := &runner{parent: ctx, configPath: filepath.Join(dir, "config.json"), statePath: filepath.Join(dir, "state.json")}
 	t.Cleanup(r.stop)
-	cfg := config.Config{URL: "https://app.example.com", Token: "ksat_t", Folder: filepath.Join(dir, "missing")}
+	cfg := config.Config{URL: "https://app.example.com", Token: "ksat_t", Folder: filepath.Join(syncFolderBase(t), "missing")}
 	r.adopt(cfg)
 	wiz := setup.New(ctx, r.paired, r.SetFolder)
 	wiz.OpenFolder(cfg.URL, cfg.Folder)
@@ -53,7 +69,7 @@ func TestRetrySavedFolderStartsOnceFolderExists(t *testing.T) {
 
 func TestRetrySavedFolderKeepsUserChoice(t *testing.T) {
 	r, wiz, cfg, ctx := newRetryFixture(t)
-	chosen := filepath.Join(t.TempDir(), "chosen")
+	chosen := filepath.Join(syncFolderBase(t), "chosen")
 	if err := os.Mkdir(chosen, 0o700); err != nil {
 		t.Fatal(err)
 	}
