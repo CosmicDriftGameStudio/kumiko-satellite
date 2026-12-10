@@ -2,9 +2,11 @@ package api
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -91,18 +93,23 @@ func TestHeartbeatRedirectMovesClient(t *testing.T) {
 
 func TestHeartbeatRedirectRefusals(t *testing.T) {
 	cases := []struct {
-		name   string
-		status int
-		loc    func(b string) string
+		name    string
+		status  int
+		loc     func(b string) string
+		wantErr error
 	}{
-		{"302", http.StatusFound, func(b string) string { return b + "/connectors/v1/heartbeat" }},
-		{"307", http.StatusTemporaryRedirect, func(b string) string { return b + "/connectors/v1/heartbeat" }},
-		{"http non-loopback", http.StatusPermanentRedirect, func(string) string { return "http://example.com/connectors/v1/heartbeat" }},
-		{"other path", http.StatusPermanentRedirect, func(b string) string { return b + "/elsewhere" }},
-		{"suffix only", http.StatusPermanentRedirect, func(b string) string { return b + "/connectors/v1/heartbeat/x" }},
-		{"query", http.StatusPermanentRedirect, func(b string) string { return b + "/connectors/v1/heartbeat?x=1" }},
-		{"fragment", http.StatusPermanentRedirect, func(b string) string { return b + "/connectors/v1/heartbeat#f" }},
-		{"empty", http.StatusPermanentRedirect, func(string) string { return "" }},
+		{"302", http.StatusFound, func(b string) string { return b + "/connectors/v1/heartbeat" }, nil},
+		{"307", http.StatusTemporaryRedirect, func(b string) string { return b + "/connectors/v1/heartbeat" }, nil},
+		{"http non-loopback", http.StatusPermanentRedirect, func(string) string { return "http://example.com/connectors/v1/heartbeat" }, nil},
+		{"other path", http.StatusPermanentRedirect, func(b string) string { return b + "/elsewhere" }, nil},
+		{"suffix only", http.StatusPermanentRedirect, func(b string) string { return b + "/connectors/v1/heartbeat/x" }, nil},
+		{"query", http.StatusPermanentRedirect, func(b string) string { return b + "/connectors/v1/heartbeat?x=1" }, nil},
+		{"fragment", http.StatusPermanentRedirect, func(b string) string { return b + "/connectors/v1/heartbeat#f" }, nil},
+		{"empty", http.StatusPermanentRedirect, func(string) string { return "" }, nil},
+		{"cross-domain", http.StatusPermanentRedirect, func(b string) string {
+			u, _ := url.Parse(b)
+			return "http://localhost:" + u.Port() + "/connectors/v1/heartbeat"
+		}, ErrMovedToOtherSite},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -124,6 +131,8 @@ func TestHeartbeatRedirectRefusals(t *testing.T) {
 			c.SetOnMoved(func(string) { called = true })
 			if _, err := c.Heartbeat(context.Background(), "1", nil); err == nil {
 				t.Fatal("want an error")
+			} else if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
+				t.Fatalf("got %v, want %v", err, tc.wantErr)
 			}
 			if called || c.currentBase() != a.URL+mountPath || hitsAtB.Load() != 0 {
 				t.Fatalf("client moved: called=%v base=%s hitsAtB=%d", called, c.currentBase(), hitsAtB.Load())
@@ -174,5 +183,29 @@ func TestHeartbeatMoveNeedsConfirmationFromNewHost(t *testing.T) {
 				t.Fatalf("upload must still go to A: err=%v uploadsAtA=%d", err, uploadsAtA.Load())
 			}
 		})
+	}
+}
+
+func TestSameSite(t *testing.T) {
+	cases := []struct {
+		oldHost, newHost string
+		want             bool
+	}{
+		{"app.example.com", "app.example.com", true},
+		{"App.Example.com", "app.example.COM", true},
+		{"app.example.com", "app2.example.com", true},
+		{"example.com", "www.example.com", true},
+		{"example.com", "evil.com", false},
+		{"app.example.co.uk", "other.co.uk", false},
+		{"app.example.com", "example.com.evil.net", false},
+		{"a.github.io", "b.github.io", false},
+		{"127.0.0.1", "localhost", false},
+		{"127.0.0.1", "127.0.0.1", true},
+		{"localhost", "example.com", false},
+	}
+	for _, tc := range cases {
+		if got := sameSite(tc.oldHost, tc.newHost); got != tc.want {
+			t.Errorf("sameSite(%q, %q) = %v, want %v", tc.oldHost, tc.newHost, got, tc.want)
+		}
 	}
 }
