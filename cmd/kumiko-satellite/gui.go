@@ -54,15 +54,13 @@ func shutdown(srv *http.Server) {
 // retrySavedFolder tries the saved folder again until it works, the context
 // ends or the user's own choice is already syncing. A network drive may only
 // show up minutes after the login.
-func retrySavedFolder(ctx context.Context, r *runner, wiz *setup.Wizard, cfg config.Config, every time.Duration) {
-	t := time.NewTicker(every)
-	defer t.Stop()
+func retrySavedFolder(ctx context.Context, r *runner, wiz *setup.Wizard, cfg config.Config, ticks <-chan time.Time) {
 	var lastLog time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-ticks:
 		}
 		started, err := r.startIfIdle(cfg)
 		switch {
@@ -125,7 +123,11 @@ func gui(parent context.Context) error {
 			r.adopt(cfg)
 			wiz.OpenFolder(cfg.URL, cfg.Folder)
 			wiz.FolderError(setup.FolderMessage(err))
-			go retrySavedFolder(ctx, r, wiz, cfg, folderRetryEvery)
+			go func() {
+				t := time.NewTicker(folderRetryEvery)
+				defer t.Stop()
+				retrySavedFolder(ctx, r, wiz, cfg, t.C)
+			}()
 		}
 	}
 

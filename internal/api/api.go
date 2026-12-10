@@ -15,7 +15,13 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"golang.org/x/net/publicsuffix"
 )
+
+// ErrMovedToOtherSite is returned by Heartbeat when the app announced a move to
+// a different registrable domain. Such a move is never followed automatically.
+var ErrMovedToOtherSite = errors.New("app announced a move to another domain; pair this device again to follow it")
 
 const (
 	ClientID = "kumiko-satellite"
@@ -132,7 +138,8 @@ func New(appURL, token string) (*Client, error) {
 	}
 	// No overall timeout cap below 15 minutes: a 50 MiB file may travel a slow line.
 	// Redirects are never followed: the token must not travel to another host
-	// unchecked. A move is only adopted through the vetted heartbeat redirect.
+	// unchecked. A move is only adopted through the heartbeat redirect, and only within the
+	// same registrable domain.
 	hc := &http.Client{
 		Timeout:       15 * time.Minute,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -227,30 +234,53 @@ func (c *Client) postHeartbeat(ctx context.Context, base string, payload []byte)
 	return c.http.Do(req)
 }
 
+// sameSite reports whether both hostnames (without port) belong to the same
+// registrable domain. IPs and names without a public suffix only match
+// themselves.
+func sameSite(oldHost, newHost string) bool {
+	if strings.EqualFold(oldHost, newHost) {
+		return true
+	}
+	if net.ParseIP(oldHost) != nil || net.ParseIP(newHost) != nil {
+		return false
+	}
+	oldSite, err := publicsuffix.EffectiveTLDPlusOne(strings.ToLower(oldHost))
+	if err != nil {
+		return false
+	}
+	newSite, err := publicsuffix.EffectiveTLDPlusOne(strings.ToLower(newHost))
+	return err == nil && oldSite == newSite
+}
+
 // movedTo extracts the new app URL from a permanent redirect of the heartbeat.
 // Only a Location that is the heartbeat route of another valid endpoint counts;
-// anything else stays an ordinary error.
-func (c *Client) movedTo(resp *http.Response) (string, bool) {
+// anything else stays an ordinary error. A target on another registrable
+// domain is refused with ErrMovedToOtherSite: it must never receive the token.
+func (c *Client) movedTo(resp *http.Response) (newApp string, ok bool, err error) {
 	if resp.StatusCode != http.StatusMovedPermanently && resp.StatusCode != http.StatusPermanentRedirect {
-		return "", false
+		return "", false, nil
 	}
 	loc, err := resp.Request.URL.Parse(resp.Header.Get("Location"))
 	if err != nil || loc.RawQuery != "" || loc.Fragment != "" || loc.User != nil {
-		return "", false
+		return "", false, nil
 	}
 	const route = mountPath + "/v1/heartbeat"
 	if !strings.HasSuffix(loc.Path, route) {
-		return "", false
+		return "", false, nil
 	}
 	app := *loc
 	app.Path = strings.TrimSuffix(loc.Path, route)
 	app.RawPath = ""
-	newApp := strings.TrimRight(app.String(), "/")
-	newBase, err := Endpoint(newApp)
-	if err != nil || newBase == c.currentBase() {
-		return "", false
+	newApp = strings.TrimRight(app.String(), "/")
+	newBase, endpointErr := Endpoint(newApp)
+	if endpointErr != nil || newBase == c.currentBase() {
+		return "", false, nil
 	}
-	return newApp, true
+	current, parseErr := url.Parse(c.currentBase())
+	if parseErr != nil || !sameSite(current.Hostname(), loc.Hostname()) {
+		return "", false, fmt.Errorf("%w: %s", ErrMovedToOtherSite, loc.Hostname())
+	}
+	return newApp, true, nil
 }
 
 // Heartbeat reports version and sync state.
@@ -272,7 +302,12 @@ func (c *Client) Heartbeat(ctx context.Context, version string, sync *SyncInfo) 
 	if err != nil {
 		return HeartbeatReply{}, err
 	}
-	if newApp, ok := c.movedTo(resp); ok {
+	newApp, moved, err := c.movedTo(resp)
+	if err != nil {
+		resp.Body.Close()
+		return HeartbeatReply{}, err
+	}
+	if moved {
 		resp.Body.Close()
 		newBase, _ := Endpoint(newApp)
 		// Adopt the address only once the new host confirmed it: a target that

@@ -41,30 +41,51 @@ func newRetryFixture(t *testing.T) (*runner, *setup.Wizard, config.Config, conte
 	return r, wiz, cfg, ctx
 }
 
-func waitFor(t *testing.T, what string, ok func() bool) {
+// sendTick delivers one tick on an unbuffered channel: it returns only once the
+// loop is back in its select, so the previous tick is fully processed.
+func sendTick(t *testing.T, ticks chan<- time.Time) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !ok() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timeout waiting for %s", what)
-		}
-		time.Sleep(5 * time.Millisecond)
+	select {
+	case ticks <- time.Time{}:
+	case <-time.After(5 * time.Second):
+		t.Fatal("retry loop did not take the tick")
+	}
+}
+
+func runRetry(ctx context.Context, r *runner, wiz *setup.Wizard, cfg config.Config) (chan time.Time, <-chan struct{}) {
+	ticks := make(chan time.Time)
+	done := make(chan struct{})
+	go func() { retrySavedFolder(ctx, r, wiz, cfg, ticks); close(done) }()
+	return ticks, done
+}
+
+func waitDone(t *testing.T, done <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("retry loop did not end")
 	}
 }
 
 func TestRetrySavedFolderStartsOnceFolderExists(t *testing.T) {
 	r, wiz, cfg, ctx := newRetryFixture(t)
-	go retrySavedFolder(ctx, r, wiz, cfg, 10*time.Millisecond)
+	ticks, done := runRetry(ctx, r, wiz, cfg)
 
-	time.Sleep(50 * time.Millisecond)
+	// The second send returns only after the first tick was processed.
+	sendTick(t, ticks)
+	sendTick(t, ticks)
 	if r.source() != nil || wiz.State().Phase != setup.PhaseFolder {
 		t.Fatal("must not start while the folder is missing")
 	}
 	if err := os.Mkdir(cfg.Folder, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "sync start", func() bool { return r.source() != nil })
-	waitFor(t, "wizard leaves step 2", func() bool { return wiz.State().Phase == setup.PhaseIdle })
+	sendTick(t, ticks)
+	waitDone(t, done)
+	if r.source() == nil || wiz.State().Phase != setup.PhaseIdle {
+		t.Fatal("sync must be running and the wizard must have left step 2")
+	}
 }
 
 func TestRetrySavedFolderKeepsUserChoice(t *testing.T) {
@@ -79,10 +100,30 @@ func TestRetrySavedFolderKeepsUserChoice(t *testing.T) {
 	if err := os.Mkdir(cfg.Folder, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	go retrySavedFolder(ctx, r, wiz, cfg, 10*time.Millisecond)
-	time.Sleep(100 * time.Millisecond)
+	ticks, done := runRetry(ctx, r, wiz, cfg)
+	sendTick(t, ticks)
+	waitDone(t, done)
 	if got := r.Folder(); got != chosen {
 		t.Fatalf("retry overwrote the user's folder: %s", got)
+	}
+	if r.source() == nil {
+		t.Fatal("the user's sync must keep running")
+	}
+}
+
+func TestRetrySavedFolderKeepsFailedUserChoice(t *testing.T) {
+	r, wiz, cfg, ctx := newRetryFixture(t)
+	if err := r.SetFolder(filepath.Join(syncFolderBase(t), "not-there")); err == nil {
+		t.Fatal("want the folder to be refused")
+	}
+	if err := os.Mkdir(cfg.Folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ticks, done := runRetry(ctx, r, wiz, cfg)
+	sendTick(t, ticks)
+	waitDone(t, done)
+	if r.source() != nil || wiz.State().Phase != setup.PhaseFolder || r.Folder() != cfg.Folder {
+		t.Fatal("retry must not start the saved folder after the user tried another one")
 	}
 }
 
@@ -94,13 +135,9 @@ func TestRetrySavedFolderStopsWhenConfigChanged(t *testing.T) {
 	repaired := cfg
 	repaired.Token = "ksat_new"
 	r.adopt(repaired)
-	done := make(chan struct{})
-	go func() { retrySavedFolder(ctx, r, wiz, cfg, 10*time.Millisecond); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("retry did not end after the config changed")
-	}
+	ticks, done := runRetry(ctx, r, wiz, cfg)
+	sendTick(t, ticks)
+	waitDone(t, done)
 	if r.source() != nil || wiz.State().Phase != setup.PhaseFolder {
 		t.Fatal("retry must neither start with the old config nor leave the wizard")
 	}

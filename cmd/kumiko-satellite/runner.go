@@ -26,12 +26,22 @@ type runner struct {
 	engine *syncer.Engine
 	cancel context.CancelFunc
 	done   chan struct{}
+	// userTookOver is set before a user-driven start is attempted, even one that
+	// fails: a failed choice leaves cfg and engine untouched, so the idle check
+	// alone could not tell the background retry to back off.
+	userTookOver bool
 }
 
 // start (re)starts the sync with cfg after saving it.
 func (r *runner) start(cfg config.Config) error {
 	_, err := r.startWith(cfg, false)
 	return err
+}
+
+func (r *runner) markUserTookOver() {
+	r.mu.Lock()
+	r.userTookOver = true
+	r.mu.Unlock()
 }
 
 // startIfIdle is start for the background retry: it leaves a sync alone that
@@ -51,7 +61,7 @@ func (r *runner) startWith(cfg config.Config, onlyIfIdle bool) (bool, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if onlyIfIdle && (r.engine != nil || r.cfg != cfg) {
+	if onlyIfIdle && (r.userTookOver || r.engine != nil || r.cfg != cfg) {
 		return false, nil
 	}
 	r.stopLocked()
@@ -130,6 +140,7 @@ func (r *runner) stop() {
 // paired takes the new token. Without a folder the config is only saved (step
 // 2 of the setup still has to choose one); with a folder the sync restarts.
 func (r *runner) paired(cfg config.Config) error {
+	r.markUserTookOver()
 	if cfg.Folder != "" {
 		return r.start(cfg)
 	}
@@ -174,6 +185,7 @@ func (r *runner) DeviceName() string {
 }
 
 func (r *runner) SetFolder(folder string) error {
+	r.markUserTookOver()
 	r.mu.Lock()
 	cfg := r.cfg
 	r.mu.Unlock()
