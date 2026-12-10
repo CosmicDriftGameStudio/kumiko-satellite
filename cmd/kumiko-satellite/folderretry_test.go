@@ -68,11 +68,28 @@ func waitDone(t *testing.T, done <-chan struct{}) {
 	}
 }
 
+// tickUntilDone keeps ticking until the loop ends: a tick still in flight from
+// before the state change may already have started the sync, leaving no receiver.
+func tickUntilDone(t *testing.T, ticks chan<- time.Time, done <-chan struct{}) {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case ticks <- time.Time{}:
+		case <-done:
+			return
+		case <-deadline:
+			t.Fatal("retry loop did not end")
+		}
+	}
+}
+
 func TestRetrySavedFolderStartsOnceFolderExists(t *testing.T) {
 	r, wiz, cfg, ctx := newRetryFixture(t)
 	ticks, done := runRetry(ctx, r, wiz, cfg)
 
-	// The second send returns only after the first tick was processed.
+	// The second send returns only after the first tick was processed; the
+	// second tick itself may still be running, but cannot start without the folder.
 	sendTick(t, ticks)
 	sendTick(t, ticks)
 	if r.source() != nil || wiz.State().Phase != setup.PhaseFolder {
@@ -81,8 +98,7 @@ func TestRetrySavedFolderStartsOnceFolderExists(t *testing.T) {
 	if err := os.Mkdir(cfg.Folder, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	sendTick(t, ticks)
-	waitDone(t, done)
+	tickUntilDone(t, ticks, done)
 	if r.source() == nil || wiz.State().Phase != setup.PhaseIdle {
 		t.Fatal("sync must be running and the wizard must have left step 2")
 	}
