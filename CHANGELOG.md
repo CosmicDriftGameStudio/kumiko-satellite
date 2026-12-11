@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.4](https://github.com/CosmicDriftGameStudio/kumiko-satellite/compare/v0.3.3...v0.3.4) (2026-12-10)
+
+
+### Bug Fixes
+
+* follow an app move only within the same domain, keep a failed folder choice ([700ea84](https://github.com/CosmicDriftGameStudio/kumiko-satellite/commit/700ea84c6f6201c3bd7d512108cf42d6efb9ea6e))
+
 ## [0.3.3](https://github.com/CosmicDriftGameStudio/kumiko-satellite/compare/v0.3.2...v0.3.3) (2026-12-08)
 
 
