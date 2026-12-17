@@ -143,6 +143,25 @@ func TestRetrySavedFolderKeepsFailedUserChoice(t *testing.T) {
 	}
 }
 
+func TestRetrySavedFolderSurvivesReconfirmingMissingFolder(t *testing.T) {
+	r, wiz, cfg, ctx := newRetryFixture(t)
+	if err := r.SetFolder(cfg.Folder); err == nil {
+		t.Fatal("want the missing folder to be refused")
+	}
+	ticks, done := runRetry(ctx, r, wiz, cfg)
+	// The second send returns only after the first tick was processed and the
+	// loop is still running, so it did not give up on the re-confirmed folder.
+	sendTick(t, ticks)
+	sendTick(t, ticks)
+	if err := os.Mkdir(cfg.Folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tickUntilDone(t, ticks, done)
+	if r.source() == nil || wiz.State().Phase != setup.PhaseIdle {
+		t.Fatal("sync must start once the re-confirmed folder appears")
+	}
+}
+
 func TestRetrySavedFolderStopsWhenConfigChanged(t *testing.T) {
 	r, wiz, cfg, ctx := newRetryFixture(t)
 	if err := os.Mkdir(cfg.Folder, 0o700); err != nil {
@@ -156,5 +175,25 @@ func TestRetrySavedFolderStopsWhenConfigChanged(t *testing.T) {
 	waitDone(t, done)
 	if r.source() != nil || wiz.State().Phase != setup.PhaseFolder {
 		t.Fatal("retry must neither start with the old config nor leave the wizard")
+	}
+}
+
+func TestSameFolderPath(t *testing.T) {
+	base := filepath.Join(string(filepath.Separator), "data", "Sync")
+	cases := []struct {
+		name string
+		a, b string
+		want bool
+	}{
+		{"identical", base, base, true},
+		{"trailing separator", base + string(filepath.Separator), base, true},
+		{"dot segment", filepath.Join(base, ".") + string(filepath.Separator) + ".", base, true},
+		{"other folder", base, filepath.Join(string(filepath.Separator), "data", "Other"), false},
+		{"case only", base, filepath.Join(string(filepath.Separator), "data", "sync"), runtime.GOOS == "windows"},
+	}
+	for _, c := range cases {
+		if got := sameFolderPath(c.a, c.b); got != c.want {
+			t.Errorf("%s: sameFolderPath(%q, %q) = %v, want %v", c.name, c.a, c.b, got, c.want)
+		}
 	}
 }
