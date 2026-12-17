@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.5](https://github.com/CosmicDriftGameStudio/kumiko-satellite/compare/v0.3.4...v0.3.5) (2026-12-17)
+
+
+### Bug Fixes
+
+* **review:** keep the folder retry alive when the saved folder is re-confirmed ([#20](https://github.com/CosmicDriftGameStudio/kumiko-satellite/issues/20)[#1](https://github.com/CosmicDriftGameStudio/kumiko-satellite/issues/1)) ([be279fb](https://github.com/CosmicDriftGameStudio/kumiko-satellite/commit/be279fbb828b03dfaa5d8a9ae1a538913c7cb14e))
+
 ## [0.3.4](https://github.com/CosmicDriftGameStudio/kumiko-satellite/compare/v0.3.3...v0.3.4) (2026-12-10)
 
 
