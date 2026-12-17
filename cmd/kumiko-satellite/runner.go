@@ -4,6 +4,9 @@ import (
 	"context"
 	"log"
 	"net/url"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 
 	"github.com/CosmicDriftGameStudio/kumiko-satellite/internal/api"
@@ -28,7 +31,8 @@ type runner struct {
 	done   chan struct{}
 	// userTookOver is set before a user-driven start is attempted, even one that
 	// fails: a failed choice leaves cfg and engine untouched, so the idle check
-	// alone could not tell the background retry to back off.
+	// alone could not tell the background retry to back off. Re-confirming the
+	// saved folder does not count: the retry keeps waiting for a late drive.
 	userTookOver bool
 }
 
@@ -184,11 +188,23 @@ func (r *runner) DeviceName() string {
 	return engine.DeviceName()
 }
 
+// sameFolderPath compares by name: Windows paths are case-insensitive, and
+// os.SameFile is no option because the saved folder may be missing right now.
+func sameFolderPath(a, b string) bool {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
 func (r *runner) SetFolder(folder string) error {
-	r.markUserTookOver()
 	r.mu.Lock()
 	cfg := r.cfg
 	r.mu.Unlock()
+	if !sameFolderPath(folder, cfg.Folder) {
+		r.markUserTookOver()
+	}
 	cfg.Folder = folder
 	return r.start(cfg)
 }
