@@ -1,5 +1,6 @@
 # kumiko-satellite
 
+[![CI](https://github.com/CosmicDriftGameStudio/kumiko-satellite/actions/workflows/ci.yml/badge.svg)](https://github.com/CosmicDriftGameStudio/kumiko-satellite/actions/workflows/ci.yml)
 [![Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=CosmicDriftGameStudio_kumiko-satellite&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=CosmicDriftGameStudio_kumiko-satellite)
 [![Security Rating](https://sonarcloud.io/api/project_badges/measure?project=CosmicDriftGameStudio_kumiko-satellite&metric=security_rating)](https://sonarcloud.io/summary/new_code?id=CosmicDriftGameStudio_kumiko-satellite)
 [![Maintainability Rating](https://sonarcloud.io/api/project_badges/measure?project=CosmicDriftGameStudio_kumiko-satellite&metric=sqale_rating)](https://sonarcloud.io/summary/new_code?id=CosmicDriftGameStudio_kumiko-satellite)
