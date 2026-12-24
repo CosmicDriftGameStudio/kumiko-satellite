@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.6](https://github.com/CosmicDriftGameStudio/kumiko-satellite/compare/v0.3.5...v0.3.6) (2026-12-24)
+
+
+### Bug Fixes
+
+* **update:** an update keeps the access rights of the installed file ([#25](https://github.com/CosmicDriftGameStudio/kumiko-satellite/issues/25)) ([19df0aa](https://github.com/CosmicDriftGameStudio/kumiko-satellite/commit/19df0aa9e0f3c2ff356aa786bddc646bd8dc8ff9))
+
 ## [0.3.5](https://github.com/CosmicDriftGameStudio/kumiko-satellite/compare/v0.3.4...v0.3.5) (2026-12-17)
 
 
