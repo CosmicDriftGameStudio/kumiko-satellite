@@ -237,7 +237,12 @@ func (c Checker) Apply(ctx context.Context, rel Release, exePath string) error {
 	}
 	goos, _ := c.target()
 	if goos != "windows" {
-		if err := os.Chmod(newPath, 0o755); err != nil {
+		// The update keeps the access rights the installed file has instead of opening it to everyone.
+		installed, err := os.Stat(exePath)
+		if err == nil {
+			err = os.Chmod(newPath, installed.Mode().Perm())
+		}
+		if err != nil {
 			_ = os.Remove(newPath)
 			return err
 		}
