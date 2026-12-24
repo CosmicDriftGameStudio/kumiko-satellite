@@ -136,6 +136,9 @@ func TestApplySwapsAndCleans(t *testing.T) {
 	}
 	exe := filepath.Join(t.TempDir(), "kumiko-satellite")
 	mustWrite(t, exe, "old-binary")
+	if err := os.Chmod(exe, 0o750); err != nil {
+		t.Fatal(err)
+	}
 	mustWrite(t, exe+".old", "stale")
 	if err := c.Apply(context.Background(), rel, exe); err != nil {
 		t.Fatal(err)
@@ -146,8 +149,8 @@ func TestApplySwapsAndCleans(t *testing.T) {
 	if read(t, exe+".old") != "old-binary" {
 		t.Error("previous exe must stay as .old")
 	}
-	if info, _ := os.Stat(exe); runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
-		t.Error("exe must be executable")
+	if info, _ := os.Stat(exe); runtime.GOOS != "windows" && info.Mode().Perm() != 0o750 {
+		t.Errorf("mode = %v, the update must keep 0750", info.Mode().Perm())
 	}
 	if _, err := os.Stat(exe + ".new"); !os.IsNotExist(err) {
 		t.Error(".new must be gone")
